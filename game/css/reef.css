@@ -1,0 +1,30 @@
+/* REEFKEEPER — page chrome around the canvas. The game itself is drawn on the canvas. */
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #010d18;
+  min-height: 100vh;
+}
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+#stage {
+  width: min(1280px, 100vw);
+}
+#game {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
+  background: #04182e;
+}
+#caption {
+  margin: 8px 4px 0;
+  color: #8fb8cc;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
