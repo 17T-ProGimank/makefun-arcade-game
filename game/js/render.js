@@ -1,13 +1,17 @@
-// Renderer: draws everything on the 1280x720 canvas. It holds no game
-// logic — it only draws what the game hands it.
+// REEFKEEPER — all canvas drawing. One job: paint the reef, the heart, the drifters,
+// the pulses and every screen (title, HUD, pause, game over) so each frame reads at a glance.
+import { FIELD, HEART, PALETTE, KINDS, PULSE } from './config.js';
 
-import { GEODE_TYPES } from './geodes.js';
-import { mulberry32 } from './rng.js';
+export const SCREEN_TITLE = 'title';
+export const SCREEN_PLAY = 'play';
+export const SCREEN_OVER = 'over';
 
-const TEXT = '#fff6e5';
-const MUTED = '#b8a88f';
-const GOLD = '#ffd166';
-const TEAL = '#2de1c2';
+const KIND_NAMES = {
+  gloom: 'gloomfish', dart: 'dartfish', splitter: 'splitter', mote: 'mote',
+  armored: 'shellback', lumenfish: 'lumenfish', pearl: 'pearl',
+};
+
+export function kindName(kind) { return KIND_NAMES[kind] || kind; }
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -19,506 +23,339 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-export class Renderer {
-  constructor(canvas) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.time = 0;
-    // Ambient ember motes: a fixed, deterministic field of golden specks
-    // across the whole playfield (y 70..690), on their own seeded stream so
-    // they never touch gameplay RNG. Cosmetic only.
-    const moteRng = mulberry32(0x6d6f7465);
-    this.motes = [];
-    for (let i = 0; i < 70; i += 1) {
-      this.motes.push({
-        x: moteRng() * 1280,
-        y: 70 + moteRng() * 620,
-        r: 1 + moteRng() * 2.2,
-        dx: (moteRng() - 0.5) * 14,
-        dy: 3 + moteRng() * 9,
-        a: 0.12 + moteRng() * 0.28,
-      });
-    }
+function drawBackground(ctx, t, state) {
+  const g = ctx.createLinearGradient(0, 0, 0, FIELD.height);
+  g.addColorStop(0, PALETTE.deepTop);
+  g.addColorStop(0.55, PALETTE.deepMid);
+  g.addColorStop(1, PALETTE.deepBottom);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  // God rays from the surface.
+  ctx.save();
+  ctx.globalAlpha = 0.05;
+  ctx.fillStyle = '#bfe9ff';
+  for (let i = 0; i < 5; i += 1) {
+    const x = 120 + i * 260 + Math.sin(t * 0.2 + i) * 18;
+    ctx.beginPath();
+    ctx.moveTo(x, 0); ctx.lineTo(x + 90, 0); ctx.lineTo(x + 190, FIELD.height); ctx.lineTo(x + 40, FIELD.height);
+    ctx.closePath(); ctx.fill();
   }
-
-  drawBackground(ctx, time) {
-    this.time = time;
-    const c = ctx || this.ctx;
-    c.fillStyle = '#171019';
-    c.fillRect(0, 0, 1280, 720);
-    // Ember glow at the top of the mine.
-    const glow = c.createRadialGradient(640, 40, 20, 640, 40, 620);
-    glow.addColorStop(0, 'rgba(255, 120, 40, 0.28)');
-    glow.addColorStop(0.5, 'rgba(255, 80, 60, 0.10)');
-    glow.addColorStop(1, 'rgba(255, 80, 60, 0)');
-    c.fillStyle = glow;
-    c.fillRect(0, 0, 1280, 720);
-    // Ambient ember motes drifting slowly across the whole playfield,
-    // purely decorative — they fill the empty middle with warm atmosphere.
-    for (const m of this.motes) {
-      const mx = (((m.x + this.time * m.dx) % 1280) + 1280) % 1280;
-      const my = 70 + ((m.y - 70 + this.time * m.dy) % 620);
-      c.globalAlpha = m.a;
-      c.fillStyle = '#ffb020';
-      c.beginPath();
-      c.arc(mx, my, m.r, 0, Math.PI * 2);
-      c.fill();
-    }
-    c.globalAlpha = 1;
+  ctx.restore();
+  // Reef silhouettes along the floor.
+  ctx.fillStyle = PALETTE.sand;
+  ctx.beginPath();
+  ctx.moveTo(0, FIELD.height);
+  for (let x = 0; x <= FIELD.width; x += 40) {
+    ctx.lineTo(x, FIELD.height - 26 - Math.sin(x * 0.021 + 1.3) * 16 - Math.sin(x * 0.047) * 8);
   }
-
-  drawWall(wall, boss) {
-    const c = this.ctx;
-    wall.forEach((g) => {
-      const type = GEODE_TYPES[g.type];
-      const pulse = g.type === 'ember' ? 1 + 0.06 * Math.sin(this.time * 5 + g.col) : 1;
-      const w = g.width * pulse;
-      const h = g.height * pulse;
-      const x = g.x + (g.width - w) / 2;
-      const y = g.y + (g.height - h) / 2;
-      const wob = g.wobble > 0 ? Math.sin(g.wobble * Math.PI) * 2 : 0;
-      c.save();
-      c.translate(x + w / 2 + wob, y + h / 2);
-      c.translate(-w / 2, -h / 2);
-      roundRect(c, 0, 0, w, h, 6);
-      c.fillStyle = type.colour;
-      c.fill();
-      // Facet shine.
-      c.fillStyle = 'rgba(255, 255, 255, 0.28)';
-      c.beginPath();
-      c.moveTo(6, 3);
-      c.lineTo(w * 0.45, 3);
-      c.lineTo(w * 0.3, h * 0.45);
-      c.lineTo(6, h * 0.45);
-      c.closePath();
-      c.fill();
-      if (g.type === 'obsidian') {
-        c.strokeStyle = '#8b7bff';
-        c.lineWidth = 2;
-        roundRect(c, 1, 1, w - 2, h - 2, 6);
-        c.stroke();
-      }
-      if (g.type === 'void') {
-        // Red spikes around the black core.
-        c.strokeStyle = '#ff3355';
-        c.lineWidth = 2;
-        c.beginPath();
-        for (let s = 0; s < 5; s += 1) {
-          const sx = 6 + s * ((w - 12) / 4);
-          c.moveTo(sx, 0);
-          c.lineTo(sx + 4, -6);
-          c.moveTo(sx, h);
-          c.lineTo(sx + 4, h + 6);
-        }
-        c.stroke();
-      }
-      if (g.isBreakable() && g.hitsLeft < g.maxHits) {
-        // Visible crack after the first hit.
-        c.strokeStyle = 'rgba(0, 0, 0, 0.55)';
-        c.lineWidth = 2;
-        c.beginPath();
-        c.moveTo(w * 0.2, 2);
-        c.lineTo(w * 0.45, h * 0.5);
-        c.lineTo(w * 0.35, h - 2);
-        c.moveTo(w * 0.7, 2);
-        c.lineTo(w * 0.55, h * 0.55);
-        c.lineTo(w * 0.8, h - 2);
-        c.stroke();
-      }
-      c.restore();
-    });
-    if (boss) this.drawBoss(boss);
+  ctx.lineTo(FIELD.width, FIELD.height);
+  ctx.closePath(); ctx.fill();
+  // Rising bubbles.
+  ctx.fillStyle = 'rgba(190,233,255,0.35)';
+  for (const b of state.bubbles) {
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
   }
+  // Heart glow washing over the reef.
+  const glow = ctx.createRadialGradient(HEART.x, HEART.y, 10, HEART.x, HEART.y, 260);
+  glow.addColorStop(0, 'rgba(255,93,143,0.20)');
+  glow.addColorStop(1, 'rgba(255,93,143,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(HEART.x - 260, HEART.y - 260, 520, 520);
+}
 
-  drawBoss(boss) {
-    const c = this.ctx;
-    const pulse = 1 + 0.03 * Math.sin(this.time * 3);
-    const w = boss.width * pulse;
-    const h = boss.height * pulse;
-    const x = boss.x + (boss.width - w) / 2;
-    const y = boss.y + (boss.height - h) / 2;
-    c.save();
-    roundRect(c, x, y, w, h, 18);
-    const grad = c.createLinearGradient(x, y, x, y + h);
-    grad.addColorStop(0, '#ff2e88');
-    grad.addColorStop(1, '#7a1038');
-    c.fillStyle = grad;
-    c.fill();
-    c.strokeStyle = '#ffd166';
-    c.lineWidth = 3;
-    roundRect(c, x + 2, y + 2, w - 4, h - 4, 16);
-    c.stroke();
-    // Facet lines radiating from the centre.
-    c.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-    c.lineWidth = 2;
-    c.beginPath();
-    c.moveTo(x + w / 2, y + h / 2);
-    c.lineTo(x + 14, y + 14);
-    c.moveTo(x + w / 2, y + h / 2);
-    c.lineTo(x + w - 14, y + 14);
-    c.moveTo(x + w / 2, y + h / 2);
-    c.lineTo(x + 14, y + h - 14);
-    c.moveTo(x + w / 2, y + h / 2);
-    c.lineTo(x + w - 14, y + h - 14);
-    c.stroke();
-    if (boss.cracked) {
-      c.strokeStyle = 'rgba(0, 0, 0, 0.6)';
-      c.lineWidth = 3;
-      c.beginPath();
-      c.moveTo(x + w * 0.3, y + 4);
-      c.lineTo(x + w * 0.5, y + h * 0.5);
-      c.lineTo(x + w * 0.35, y + h - 4);
-      c.moveTo(x + w * 0.7, y + 4);
-      c.lineTo(x + w * 0.55, y + h * 0.55);
-      c.lineTo(x + w * 0.75, y + h - 4);
-      c.stroke();
-    }
-    c.restore();
+function drawHeart(ctx, state, t) {
+  const heart = state.heart;
+  const pulse = 1 + Math.sin(t * 2.2) * 0.05 + heart.pulseGlow * 0.15;
+  const r = HEART.radius * pulse;
+  ctx.save();
+  ctx.translate(HEART.x, HEART.y);
+  if (heart.hitFlash > 0) { ctx.globalAlpha = 0.6 + 0.4 * Math.sin(t * 30); }
+  // Outer glow ring.
+  const glow = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r * 2.1);
+  glow.addColorStop(0, 'rgba(255,93,143,0.45)');
+  glow.addColorStop(1, 'rgba(255,93,143,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(0, 0, r * 2.1, 0, Math.PI * 2); ctx.fill();
+  // Coral branches.
+  ctx.strokeStyle = '#ff5d8f';
+  ctx.lineWidth = 7; ctx.lineCap = 'round';
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2 + t * 0.08;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * r * 0.4, Math.sin(a) * r * 0.4);
+    const tip = r * 1.25;
+    ctx.quadraticCurveTo(Math.cos(a + 0.25) * r * 0.9, Math.sin(a + 0.25) * r * 0.9, Math.cos(a) * tip, Math.sin(a) * tip);
+    ctx.stroke();
+    ctx.fillStyle = '#ff8fb0';
+    ctx.beginPath(); ctx.arc(Math.cos(a) * tip, Math.sin(a) * tip, 5, 0, Math.PI * 2); ctx.fill();
   }
+  // Glowing core.
+  const core = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 0.62);
+  core.addColorStop(0, '#fff3d6');
+  core.addColorStop(0.5, PALETTE.heartCore);
+  core.addColorStop(1, PALETTE.heartGlow);
+  ctx.fillStyle = core;
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
 
-  drawTray(tray) {
-    const c = this.ctx;
-    roundRect(c, tray.x, tray.y, tray.width, tray.height, 9);
-    const grad = c.createLinearGradient(tray.x, tray.y, tray.x, tray.y + tray.height);
-    grad.addColorStop(0, '#ffe08a');
-    grad.addColorStop(1, '#e8a91c');
-    c.fillStyle = grad;
-    c.fill();
-    c.strokeStyle = 'rgba(255, 246, 229, 0.7)';
-    c.lineWidth = 1.5;
-    roundRect(c, tray.x + 0.75, tray.y + 0.75, tray.width - 1.5, tray.height - 1.5, 8);
-    c.stroke();
-    // Sweet-centre glow.
-    const cx = tray.centreX();
-    const glow = c.createRadialGradient(cx, tray.y + 4, 2, cx, tray.y + 4, 46);
-    glow.addColorStop(0, 'rgba(255, 209, 102, 0.55)');
-    glow.addColorStop(1, 'rgba(255, 209, 102, 0)');
-    c.fillStyle = glow;
-    c.fillRect(cx - 46, tray.y - 30, 92, 60);
-    c.fillStyle = '#fff6e5';
-    c.beginPath();
-    c.arc(cx, tray.y + 9, 3, 0, Math.PI * 2);
-    c.fill();
+function drawDrifter(ctx, d, t) {
+  const def = KINDS[d.kind];
+  ctx.save();
+  ctx.translate(d.x, d.y);
+  if (d.hitFlash > 0) ctx.globalAlpha = 0.5;
+  if (d.kind === 'pearl') {
+    const shimmer = 0.75 + Math.sin(t * 5 + d.phase) * 0.25;
+    ctx.globalAlpha = shimmer;
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath(); ctx.arc(0, 0, d.radius + 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(0, 0, d.radius - 2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 13px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('◉', 0, 1);
+    ctx.restore();
+    return;
   }
-
-  drawBalls(balls) {
-    const c = this.ctx;
-    for (const b of balls) {
-      if (!b.alive) continue;
-      // Soft glow plus a short fading trail along the velocity, so the ball
-      // reads at thumbnail size. Gameplay radius is unchanged.
-      const speed = Math.hypot(b.vx, b.vy);
-      if (speed > 1) {
-        const nx = b.vx / speed;
-        const ny = b.vy / speed;
-        const glow = c.createRadialGradient(b.x, b.y, 2, b.x, b.y, 30);
-        glow.addColorStop(0, 'rgba(45, 225, 194, 0.35)');
-        glow.addColorStop(1, 'rgba(45, 225, 194, 0)');
-        c.fillStyle = glow;
-        c.beginPath();
-        c.arc(b.x, b.y, 30, 0, Math.PI * 2);
-        c.fill();
-        for (let k = 6; k >= 1; k -= 1) {
-          c.globalAlpha = 0.45 * (1 - k / 7);
-          c.fillStyle = TEAL;
-          c.beginPath();
-          c.arc(
-            b.x - nx * k * 9,
-            b.y - ny * k * 9,
-            Math.max(2, b.radius * (1 - k / 8)),
-            0,
-            Math.PI * 2,
-          );
-          c.fill();
-        }
-        c.globalAlpha = 1;
-      }
-      c.beginPath();
-      c.arc(b.x, b.y, b.radius + 3, 0, Math.PI * 2);
-      c.fillStyle = 'rgba(45, 225, 194, 0.25)';
-      c.fill();
-      c.beginPath();
-      c.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
-      c.fillStyle = TEAL;
-      c.fill();
-      c.beginPath();
-      c.arc(b.x, b.y, 4, 0, Math.PI * 2);
-      c.fillStyle = '#ffffff';
-      c.fill();
-    }
+  // Spiky dark body.
+  ctx.fillStyle = def.color;
+  ctx.beginPath();
+  const spikes = d.kind === 'armored' ? 6 : 9;
+  for (let i = 0; i < spikes * 2; i += 1) {
+    const a = (i / (spikes * 2)) * Math.PI * 2 + d.phase * 0.2;
+    const rr = i % 2 === 0 ? d.radius + 5 : d.radius - 2;
+    const px = Math.cos(a) * rr, py = Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
   }
-
-  drawGems(gemRain) {
-    const c = this.ctx;
-    for (const item of gemRain.items) {
-      if (item.kind === 'void') {
-        // Black spiked shard with a red rim.
-        c.save();
-        c.translate(item.x, item.y);
-        c.rotate(Math.sin(this.time * 2 + item.x) * 0.2);
-        c.beginPath();
-        const r = item.radius;
-        for (let s = 0; s < 8; s += 1) {
-          const a = (s / 8) * Math.PI * 2;
-          const rr = s % 2 === 0 ? r : r * 0.55;
-          const px = Math.cos(a) * rr;
-          const py = Math.sin(a) * rr;
-          if (s === 0) c.moveTo(px, py);
-          else c.lineTo(px, py);
-        }
-        c.closePath();
-        c.fillStyle = '#0a0a0a';
-        c.fill();
-        c.strokeStyle = '#ff3355';
-        c.lineWidth = 2;
-        c.stroke();
-        c.restore();
-      } else {
-        // Diamond gem.
-        c.save();
-        c.translate(item.x, item.y);
-        c.rotate(Math.PI / 4);
-        const r = item.radius * 0.8;
-        c.fillStyle = item.colour;
-        c.fillRect(-r / 1.4, -r / 1.4, r * 1.43, r * 1.43);
-        c.fillStyle = 'rgba(255, 255, 255, 0.45)';
-        c.fillRect(-r / 1.4, -r / 1.4, r * 0.7, r * 0.7);
-        c.restore();
-      }
-    }
+  ctx.closePath(); ctx.fill();
+  // Inner core + eye, always facing the heart.
+  ctx.fillStyle = def.core;
+  ctx.beginPath(); ctx.arc(0, 0, d.radius * 0.55, 0, Math.PI * 2); ctx.fill();
+  const ang = Math.atan2(HEART.y - d.y, HEART.x - d.x);
+  ctx.fillStyle = '#0b1526';
+  ctx.beginPath(); ctx.arc(Math.cos(ang) * d.radius * 0.3, Math.sin(ang) * d.radius * 0.3, 3.4, 0, Math.PI * 2); ctx.fill();
+  if (d.kind === 'armored' && d.hp < d.maxHp) {
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-6, -8); ctx.lineTo(0, 0); ctx.lineTo(6, -6); ctx.stroke();
   }
-
-  // Particles and floating texts are optional (builder B wires them in);
-  // draw whatever plain objects are handed over, or nothing at all.
-  drawParticles(particles, scoreTexts) {
-    const c = this.ctx;
-    if (particles && Array.isArray(particles.particles)) {
-      for (const p of particles.particles) {
-        const alpha = Math.max(0, p.life / p.maxLife);
-        c.globalAlpha = alpha;
-        if (p.kind === 'ring') {
-          // Expanding ember ring: a stroked circle, not a square.
-          c.strokeStyle = p.colour;
-          c.lineWidth = 4;
-          c.beginPath();
-          c.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-          c.stroke();
-        } else {
-          c.fillStyle = p.colour;
-          c.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
-        }
-      }
-      c.globalAlpha = 1;
-    }
-    if (scoreTexts && Array.isArray(scoreTexts.texts)) {
-      for (const t of scoreTexts.texts) {
-        const alpha = Math.max(0, t.life / t.maxLife);
-        c.globalAlpha = alpha;
-        c.font = `bold ${t.size || 18}px system-ui, sans-serif`;
-        c.textAlign = 'center';
-        c.fillStyle = t.colour || TEXT;
-        c.fillText(t.text, t.x, t.y);
-      }
-      c.globalAlpha = 1;
-    }
+  if (d.kind === 'lumenfish') {
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath(); ctx.arc(-d.radius * 0.7, 0, 4, 0, Math.PI * 2); ctx.fill();
   }
+  ctx.restore();
+}
 
-  // Gold edge glow while a SURGE burst is active.
-  drawSurgeGlow() {
-    const c = this.ctx;
-    c.strokeStyle = 'rgba(255, 209, 102, 0.8)';
-    c.lineWidth = 6;
-    c.strokeRect(3, 3, 1274, 714);
+function drawPulses(ctx, state) {
+  for (const p of state.pulses) {
+    const k = p.radius / p.maxRadius;
+    ctx.save();
+    ctx.globalAlpha = 0.85 * (1 - k);
+    ctx.strokeStyle = PALETTE.ring;
+    ctx.lineWidth = 5 - k * 3;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 0.25 * (1 - k);
+    ctx.fillStyle = PALETTE.ring;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
   }
+}
 
-  drawHud(state) {
-    const c = this.ctx;
-    // Top bar.
-    c.fillStyle = 'rgba(10, 6, 12, 0.72)';
-    c.fillRect(0, 0, 1280, 64);
-    c.fillStyle = 'rgba(255, 209, 102, 0.25)';
-    c.fillRect(0, 64, 1280, 1);
+function drawParticles(ctx, state) {
+  for (const pt of state.particles) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - pt.age / pt.life);
+    ctx.fillStyle = pt.color;
+    ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+}
 
-    // Left: lives + gems.
-    c.textAlign = 'left';
-    c.fillStyle = MUTED;
-    c.font = 'bold 11px system-ui, sans-serif';
-    c.fillText('L I V E S', 16, 20);
-    for (let i = 0; i < 3; i += 1) {
-      const lx = 16 + i * 30;
-      roundRect(c, lx, 28, 22, 7, 3);
-      c.fillStyle = i < state.lives ? GOLD : 'rgba(184, 168, 143, 0.3)';
-      c.fill();
-    }
-    c.fillStyle = TEXT;
-    c.font = 'bold 15px system-ui, sans-serif';
-    c.fillText(`GEMS ${state.gemsCaught}`, 16, 56);
+function drawFloaters(ctx, state) {
+  ctx.save();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const f of state.floaters) {
+    const k = f.age / f.life;
+    ctx.globalAlpha = Math.max(0, 1 - k);
+    ctx.font = f.text.startsWith('CLOSE') || f.text.startsWith('+1') ? 'bold 20px system-ui, sans-serif' : 'bold 16px system-ui, sans-serif';
+    ctx.fillStyle = f.color;
+    ctx.fillText(f.text, f.x, f.y - k * 26);
+  }
+  ctx.restore();
+}
 
-    // Centre: score, hi-score, chain.
-    c.textAlign = 'center';
-    c.fillStyle = MUTED;
-    c.font = 'bold 11px system-ui, sans-serif';
-    c.fillText('S C O R E', 640, 18);
-    c.fillStyle = TEXT;
-    c.font = 'bold 34px system-ui, sans-serif';
-    c.fillText(String(state.score).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 640, 50);
-    c.fillStyle = MUTED;
-    c.font = 'bold 11px system-ui, sans-serif';
-    c.fillText(`HI ${String(state.hiScore).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`, 640, 62);
-    // Chain sits just under the top bar so it never collides with the score.
-    c.font = 'bold 15px system-ui, sans-serif';
-    c.fillStyle = state.chain >= 2 ? GOLD : MUTED;
-    c.fillText(`CHAIN x${state.chain}`, 640, 84);
+function drawMiniHeart(ctx, x, y, filled, size) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / 16, size / 16);
+  ctx.beginPath();
+  ctx.moveTo(0, 5);
+  ctx.bezierCurveTo(-11, -4, -6, -12, 0, -6);
+  ctx.bezierCurveTo(6, -12, 11, -4, 0, 5);
+  ctx.closePath();
+  ctx.fillStyle = filled ? '#ff5d8f' : 'rgba(255,93,143,0.22)';
+  ctx.fill();
+  ctx.strokeStyle = '#ff8fb0'; ctx.lineWidth = 1.4; ctx.stroke();
+  ctx.restore();
+}
 
-    // Right: wave + geodes left / boss HP.
-    c.textAlign = 'right';
-    c.fillStyle = TEXT;
-    c.font = 'bold 16px system-ui, sans-serif';
-    c.fillText(`WAVE ${state.wave} — ${state.waveName}`, 1264, 22);
-    if (state.boss) {
-      const bw = 180;
-      const bx = 1264 - bw;
-      c.fillStyle = 'rgba(255, 255, 255, 0.15)';
-      c.fillRect(bx, 32, bw, 10);
-      c.fillStyle = '#ff2e88';
-      c.fillRect(bx, 32, bw * (state.boss.hp / state.boss.maxHp), 10);
-      c.fillStyle = MUTED;
-      c.font = 'bold 11px system-ui, sans-serif';
-      c.fillText(`MOTHER GEODE ${state.boss.hp}/${state.boss.maxHp}`, 1264, 56);
+export function drawHud(ctx, state, input) {
+  ctx.save();
+  // Score, top centre.
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText('S C O R E', FIELD.width / 2, 12);
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = 'bold 34px system-ui, sans-serif';
+  ctx.fillText(String(state.score).padStart(6, '0'), FIELD.width / 2, 28);
+  if (state.bestChain >= 3) {
+    ctx.fillStyle = PALETTE.gold;
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    ctx.fillText(`BEST CHAIN ×${state.bestChain}`, FIELD.width / 2, 66);
+  }
+  // Wave, top left.
+  ctx.textAlign = 'left';
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText('W A V E', 24, 12);
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.fillText(String(state.wave), 24, 28);
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = '14px system-ui, sans-serif';
+  ctx.fillText(state.director.done ? 'reef clear!' : `${state.drifters.length} drifters near`, 24, 64);
+  // Lives, top right.
+  ctx.textAlign = 'right';
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText('H E A R T S', FIELD.width - 24, 12);
+  for (let i = 0; i < state.heart.maxLives; i += 1) {
+    drawMiniHeart(ctx, FIELD.width - 40 - i * 34, 48, i < state.heart.lives, 26);
+  }
+  // Cursor cooldown ring.
+  if (state.screen === SCREEN_PLAY) {
+    const ready = state.pulseCooldown <= 0;
+    ctx.strokeStyle = ready ? PALETTE.ring : 'rgba(126,240,212,0.35)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(input.mouseX, input.mouseY, 16, 0, Math.PI * 2); ctx.stroke();
+    if (!ready) {
+      const frac = 1 - state.pulseCooldown / PULSE.cooldown;
+      ctx.strokeStyle = PALETTE.ring; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(input.mouseX, input.mouseY, 16, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2); ctx.stroke();
     } else {
-      c.fillStyle = MUTED;
-      c.font = 'bold 13px system-ui, sans-serif';
-      c.fillText(`GEODES LEFT ${state.geodesLeft}`, 1264, 44);
-    }
-
-    // Bottom centre: SURGE bar.
-    const barW = 240;
-    const barX = 640 - barW / 2;
-    const barY = 668;
-    c.textAlign = 'center';
-    c.fillStyle = state.surgeReady ? GOLD : MUTED;
-    c.font = 'bold 11px system-ui, sans-serif';
-    c.fillText(
-      state.surgeReady ? 'SURGE READY — SPACE!' : 'SURGE — SPACE WHEN FULL',
-      640,
-      barY - 6,
-    );
-    c.fillStyle = 'rgba(255, 255, 255, 0.15)';
-    c.fillRect(barX, barY, barW, 12);
-    if (state.surge > 0) {
-      const grad = c.createLinearGradient(barX, 0, barX + barW, 0);
-      grad.addColorStop(0, '#ffb020');
-      grad.addColorStop(1, '#ffd166');
-      c.fillStyle = grad;
-      c.fillRect(barX, barY, barW * (state.surge / 100), 12);
-    }
-    c.strokeStyle = state.surgeReady ? GOLD : 'rgba(255, 255, 255, 0.3)';
-    c.lineWidth = 1.5;
-    c.strokeRect(barX, barY, barW, 12);
-
-    // Bottom control strip.
-    c.fillStyle = MUTED;
-    c.font = '11px system-ui, sans-serif';
-    c.fillText(
-      'MOVE: MOUSE / ARROWS  ·  LAUNCH: CLICK / SPACE  ·  SURGE: SPACE  ·  PAUSE: P  ·  RESTART: R  ·  MUTE: M',
-      640,
-      712,
-    );
-    if (state.muted) {
-      c.textAlign = 'left';
-      c.fillStyle = MUTED;
-      c.font = 'bold 11px system-ui, sans-serif';
-      c.fillText('MUTED', 16, 712);
+      ctx.fillStyle = PALETTE.ring;
+      ctx.beginPath(); ctx.arc(input.mouseX, input.mouseY, 3, 0, Math.PI * 2); ctx.fill();
     }
   }
+  // Footer hints.
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(143,184,204,0.8)';
+  ctx.font = '13px system-ui, sans-serif';
+  ctx.fillText('CLICK / SPACE — pulse    ·    P pause    ·    M mute    ·    R restart', 24, FIELD.height - 24);
+  ctx.restore();
+}
 
-  drawBanner(text, subtext) {
-    const c = this.ctx;
-    c.save();
-    c.textAlign = 'center';
-    c.fillStyle = 'rgba(10, 6, 12, 0.45)';
-    c.fillRect(0, 300, 1280, 110);
-    c.fillStyle = GOLD;
-    c.font = 'bold 52px system-ui, sans-serif';
-    c.fillText(text, 640, 352);
-    if (subtext) {
-      c.fillStyle = TEXT;
-      c.font = 'bold 20px system-ui, sans-serif';
-      c.fillText(subtext, 640, 388);
-    }
-    c.restore();
+function drawTitle(ctx, state, t) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(1,13,24,0.55)';
+  ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = PALETTE.gold;
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.fillText('T H E   R E E F   I S   D Y I N G   —   O N E   H E A R T   K E E P S   I T   L I V I N G', FIELD.width / 2, 86);
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = 'bold 88px system-ui, sans-serif';
+  ctx.fillText('REEFKEEPER', FIELD.width / 2, 192);
+  ctx.fillStyle = PALETTE.heartGlow;
+  ctx.font = 'bold 26px system-ui, sans-serif';
+  ctx.fillText('— Guardian of the Coral Heart —', FIELD.width / 2, 268);
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = '19px system-ui, sans-serif';
+  ctx.fillText('Dark drifters swim in from the deep to eat the Coral Heart.', FIELD.width / 2, 330);
+  ctx.fillText('Click anywhere to release a pulse. Popped drifters chain into their neighbours —', FIELD.width / 2, 360);
+  ctx.fillText('chains multiply your score, and a pop close to the Heart pays a CLOSE CALL bonus.', FIELD.width / 2, 388);
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = '16px system-ui, sans-serif';
+  ctx.fillText('Pearls refresh your pulse instantly  ·  Shellbacks take two pulses  ·  Splitters burst into motes', FIELD.width / 2, 428);
+  ctx.fillText('Every 4th cleared wave regrows a heart  ·  Lose all 3 hearts and the reef falls silent', FIELD.width / 2, 452);
+  const blink = 0.65 + Math.sin(t * 3.2) * 0.35;
+  ctx.globalAlpha = blink;
+  ctx.fillStyle = PALETTE.ring;
+  ctx.font = 'bold 24px system-ui, sans-serif';
+  ctx.fillText('CLICK  or  press  ENTER  to dive in', FIELD.width / 2, 530);
+  ctx.globalAlpha = 1;
+  if (state.best > 0) {
+    ctx.fillStyle = PALETTE.gold;
+    ctx.font = 'bold 17px system-ui, sans-serif';
+    ctx.fillText(`BEST SCORE THIS SESSION  ${state.best}`, FIELD.width / 2, 580);
   }
+  ctx.restore();
+}
 
-  drawTitle(best) {
-    const c = this.ctx;
-    c.fillStyle = 'rgba(10, 6, 12, 0.55)';
-    c.fillRect(0, 0, 1280, 720);
-    c.textAlign = 'center';
-    c.fillStyle = GOLD;
-    c.font = 'bold 84px system-ui, sans-serif';
-    c.fillText('GEODE RUSH', 640, 250);
-    c.fillStyle = TEXT;
-    c.font = 'bold 22px system-ui, sans-serif';
-    c.fillText('CRACK THE WALL · CATCH THE FALL', 640, 292);
-    c.fillStyle = MUTED;
-    c.font = '18px system-ui, sans-serif';
-    c.fillText('Move the tray · Catch gems to chain · Don\'t let the star-ball fall', 640, 350);
-    c.fillText('Graze the tray edge to charge SURGE · Ember geodes explode · Dodge void shards', 640, 380);
-    if (best > 0) {
-      c.fillStyle = GOLD;
-      c.font = 'bold 18px system-ui, sans-serif';
-      c.fillText(`BEST ${String(best).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`, 640, 430);
-    }
-    c.fillStyle = TEXT;
-    c.font = 'bold 22px system-ui, sans-serif';
-    const blink = 0.65 + 0.35 * Math.sin(this.time * 4);
-    c.globalAlpha = blink;
-    c.fillText('CLICK OR PRESS SPACE TO START', 640, 500);
-    c.globalAlpha = 1;
-  }
+function drawPause(ctx) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(1,13,24,0.6)';
+  ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = 'bold 52px system-ui, sans-serif';
+  ctx.fillText('PAUSED', FIELD.width / 2, 300);
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = '20px system-ui, sans-serif';
+  ctx.fillText('Press P to keep guarding the reef', FIELD.width / 2, 356);
+  ctx.restore();
+}
 
-  drawPaused() {
-    const c = this.ctx;
-    c.fillStyle = 'rgba(10, 6, 12, 0.6)';
-    c.fillRect(0, 0, 1280, 720);
-    c.textAlign = 'center';
-    c.fillStyle = TEXT;
-    c.font = 'bold 48px system-ui, sans-serif';
-    c.fillText('PAUSED', 640, 350);
-    c.fillStyle = MUTED;
-    c.font = 'bold 20px system-ui, sans-serif';
-    c.fillText('P TO RESUME', 640, 392);
+function drawGameOver(ctx, state) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(1,10,18,0.72)';
+  ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ff8fb0';
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.fillText('T H E   R E E F   H A S   F A L L E N   S I L E N T', FIELD.width / 2, 128);
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = 'bold 72px system-ui, sans-serif';
+  ctx.fillText('GAME OVER', FIELD.width / 2, 178);
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = '20px system-ui, sans-serif';
+  const reason = state.heart.lastHitKind
+    ? `A ${kindName(state.heart.lastHitKind)} reached the Coral Heart and ate its last petal.`
+    : 'The last heart of the reef went dark.';
+  ctx.fillText(reason, FIELD.width / 2, 238);
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.fillText('F I N A L   S C O R E', FIELD.width / 2, 300);
+  ctx.fillStyle = PALETTE.gold;
+  ctx.font = 'bold 64px system-ui, sans-serif';
+  ctx.textBaseline = 'top';
+  ctx.fillText(String(state.score), FIELD.width / 2, 312);
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = '20px system-ui, sans-serif';
+  ctx.fillText(`Wave ${state.wave}   ·   Best chain ×${state.bestChain}   ·   ${state.stats.popped} drifters popped   ·   ${state.stats.pulses} pulses`, FIELD.width / 2, 420);
+  if (state.score >= state.best && state.score > 0) {
+    ctx.fillStyle = PALETTE.gold;
+    ctx.font = 'bold 18px system-ui, sans-serif';
+    ctx.fillText('★ NEW BEST SCORE ★', FIELD.width / 2, 458);
   }
+  const blink = 0.65 + Math.sin(state.time * 3.2) * 0.35;
+  ctx.globalAlpha = blink;
+  ctx.fillStyle = PALETTE.ring;
+  ctx.font = 'bold 24px system-ui, sans-serif';
+  ctx.fillText('Press R to guard the reef again', FIELD.width / 2, 520);
+  ctx.restore();
+}
 
-  drawGameOver(state) {
-    const c = this.ctx;
-    c.fillStyle = 'rgba(10, 6, 12, 0.72)';
-    c.fillRect(0, 0, 1280, 720);
-    c.textAlign = 'center';
-    c.fillStyle = '#ff4d6d';
-    c.font = 'bold 72px system-ui, sans-serif';
-    c.fillText('GAME OVER', 640, 240);
-    c.fillStyle = MUTED;
-    c.font = 'bold 16px system-ui, sans-serif';
-    c.fillText('FINAL SCORE', 640, 300);
-    c.fillStyle = TEXT;
-    c.font = 'bold 64px system-ui, sans-serif';
-    c.fillText(String(state.finalScore).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 640, 372);
-    c.fillStyle = GOLD;
-    c.font = 'bold 18px system-ui, sans-serif';
-    c.fillText(`BEST ${String(state.hiScore).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`, 640, 412);
-    c.fillStyle = MUTED;
-    c.font = '17px system-ui, sans-serif';
-    c.fillText(
-      `Gems caught ${state.gemsCaught}  ·  Best chain x${state.bestChain}  ·  Waves cleared ${state.wavesCleared}  ·  Embers chained ${state.embersChained}`,
-      640,
-      462,
-    );
-    c.fillStyle = TEXT;
-    c.font = 'bold 22px system-ui, sans-serif';
-    const blink = 0.65 + 0.35 * Math.sin(this.time * 4);
-    c.globalAlpha = blink;
-    c.fillText('PRESS R — INSTANT RESTART', 640, 530);
-    c.globalAlpha = 1;
-  }
+export function render(ctx, state, input, t) {
+  drawBackground(ctx, t, state);
+  drawHeart(ctx, state, t);
+  for (const d of state.drifters) drawDrifter(ctx, d, t);
+  drawPulses(ctx, state);
+  drawParticles(ctx, state);
+  drawFloaters(ctx, state);
+  if (state.screen !== SCREEN_TITLE) drawHud(ctx, state, input);
+  if (state.screen === SCREEN_TITLE) drawTitle(ctx, state, t);
+  if (state.paused) drawPause(ctx);
+  if (state.screen === SCREEN_OVER) drawGameOver(ctx, state);
 }
